@@ -1533,23 +1533,21 @@ public:
           &&is_nothrow_move_constructible_v<U>
               &&is_nothrow_move_constructible_v<G>>
   void swap(expected<U, G> &rhs) noexcept(NoExcept) {
-    if (this->has_value()) {
-      if (rhs.has_value()) {
-        if constexpr (!is_void_v<T>) {
-          using std::swap;
-          swap(this->val(), rhs.val());
-        }
+    if (!this->has_value()) {
+      if (!rhs.has_value()) {
+        using std::swap;
+        swap(this->error(), rhs.error());
       } else {
         rhs.swap(*this);
       }
     } else {
-      if (rhs.has_value()) {
+      if (!rhs.has_value()) {
         if constexpr (is_void_v<T>) {
           this->construct_error(std::move(rhs).error());
           rhs.destruct_error();
           rhs.construct_value();
         } else if constexpr (is_nothrow_move_constructible_v<E>) {
-          E tmp = std::move(rhs).error();
+          E tmp(std::move(rhs).error());
           rhs.destruct_error();
           if constexpr (is_nothrow_move_constructible_v<T>) {
             rhs.construct_value(std::move(*this).val());
@@ -1565,7 +1563,7 @@ public:
           this->construct_error(std::move(tmp));
         } else {
           static_assert(is_nothrow_move_constructible_v<T>);
-          T tmp = std::move(*this).val();
+          T tmp(std::move(*this).val());
           this->destruct_value();
           try {
             this->construct_error(std::move(rhs).error());
@@ -1577,8 +1575,10 @@ public:
           rhs.construct_value(std::move(tmp));
         }
       } else {
-        using std::swap;
-        swap(this->error(), rhs.error());
+        if constexpr (!is_void_v<T>) {
+          using std::swap;
+          swap(this->val(), rhs.val());
+        }
       }
     }
   }

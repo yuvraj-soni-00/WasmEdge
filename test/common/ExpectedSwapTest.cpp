@@ -90,3 +90,134 @@ TEST(ExpectedSwapTest, Compile) {
   EXPECT_FALSE(
       (std::is_swappable_v<cxx20::expected<canthrow_move, canthrow_move>>));
 }
+
+TEST(ExpectedSwapTest, MixedStateFlags) {
+  cxx20::expected<int, int> Value(42);
+  cxx20::expected<int, int> Error(cxx20::unexpect, 7);
+  Value.swap(Error);
+  EXPECT_FALSE(Value.has_value());
+  EXPECT_TRUE(Error.has_value());
+  if (!Value.has_value() && Error.has_value()) {
+    EXPECT_EQ(Value.error(), 7);
+    EXPECT_EQ(*Error, 42);
+  }
+
+  cxx20::expected<int, int> OtherError(cxx20::unexpect, 5);
+  cxx20::expected<int, int> OtherValue(10);
+  swap(OtherError, OtherValue);
+  EXPECT_TRUE(OtherError.has_value());
+  EXPECT_FALSE(OtherValue.has_value());
+  if (OtherError.has_value() && !OtherValue.has_value()) {
+    EXPECT_EQ(*OtherError, 10);
+    EXPECT_EQ(OtherValue.error(), 5);
+  }
+}
+
+TEST(ExpectedSwapTest, MixedVoidState) {
+  cxx20::expected<void, std::string> Value;
+  cxx20::expected<void, std::string> Error(cxx20::unexpect, "error");
+  Value.swap(Error);
+  ASSERT_FALSE(Value.has_value());
+  ASSERT_TRUE(Error.has_value());
+  EXPECT_EQ(Value.error(), "error");
+  swap(Value, Error);
+  ASSERT_TRUE(Value.has_value());
+  ASSERT_FALSE(Error.has_value());
+  EXPECT_EQ(Error.error(), "error");
+}
+
+namespace {
+template <int Tag> struct TrackedSwapObject {
+  static inline int Live = 0;
+  explicit TrackedSwapObject(int V) : Value(V) { ++Live; }
+  explicit TrackedSwapObject(TrackedSwapObject &&Other) noexcept
+      : Value(Other.Value) {
+    ++Live;
+    Other.Value = -1;
+  }
+  TrackedSwapObject &operator=(TrackedSwapObject &&Other) noexcept {
+    Value = Other.Value;
+    Other.Value = -1;
+    return *this;
+  }
+  ~TrackedSwapObject() { --Live; }
+  friend void swap(TrackedSwapObject &Left, TrackedSwapObject &Right) noexcept {
+    std::swap(Left.Value, Right.Value);
+  }
+  int Value;
+};
+} // namespace
+
+TEST(ExpectedSwapTest, MixedStateLifetimes) {
+  using ValueType = TrackedSwapObject<0>;
+  using ErrorType = TrackedSwapObject<1>;
+  {
+    cxx20::expected<ValueType, ErrorType> Value(std::in_place, 42);
+    cxx20::expected<ValueType, ErrorType> Error(cxx20::unexpect, 7);
+    EXPECT_EQ(ValueType::Live, 1);
+    EXPECT_EQ(ErrorType::Live, 1);
+    Value.swap(Error);
+    ASSERT_FALSE(Value.has_value());
+    ASSERT_TRUE(Error.has_value());
+    EXPECT_EQ(Value.error().Value, 7);
+    EXPECT_EQ(Error->Value, 42);
+    EXPECT_EQ(ValueType::Live, 1);
+    EXPECT_EQ(ErrorType::Live, 1);
+    Value.swap(Error);
+    ASSERT_TRUE(Value.has_value());
+    ASSERT_FALSE(Error.has_value());
+    EXPECT_EQ(Value->Value, 42);
+    EXPECT_EQ(Error.error().Value, 7);
+    EXPECT_EQ(ValueType::Live, 1);
+    EXPECT_EQ(ErrorType::Live, 1);
+  }
+  EXPECT_EQ(ValueType::Live, 0);
+  EXPECT_EQ(ErrorType::Live, 0);
+}
+
+TEST(ExpectedSwapTest, MixedStateExceptionRecovery) {
+  const std::string First = "value";
+  const std::string Second = "error";
+  {
+    cxx20::expected<willthrow_move<true>, no_throw> Value(std::in_place, First);
+    cxx20::expected<willthrow_move<true>, no_throw> Error(cxx20::unexpect,
+                                                          Second);
+    EXPECT_ANY_THROW(Value.swap(Error));
+    ASSERT_TRUE(Value.has_value());
+    ASSERT_FALSE(Error.has_value());
+    EXPECT_EQ(Value->i, First);
+    EXPECT_EQ(Error.error().i, Second);
+    EXPECT_ANY_THROW(Error.swap(Value));
+    ASSERT_TRUE(Value.has_value());
+    ASSERT_FALSE(Error.has_value());
+    EXPECT_EQ(Value->i, First);
+    EXPECT_EQ(Error.error().i, Second);
+  }
+  {
+    cxx20::expected<no_throw, willthrow_move<true>> Value(std::in_place, First);
+    cxx20::expected<no_throw, willthrow_move<true>> Error(cxx20::unexpect,
+                                                          Second);
+    EXPECT_ANY_THROW(Value.swap(Error));
+    ASSERT_TRUE(Value.has_value());
+    ASSERT_FALSE(Error.has_value());
+    EXPECT_EQ(Value->i, First);
+    EXPECT_EQ(Error.error().i, Second);
+    EXPECT_ANY_THROW(Error.swap(Value));
+    ASSERT_TRUE(Value.has_value());
+    ASSERT_FALSE(Error.has_value());
+    EXPECT_EQ(Value->i, First);
+    EXPECT_EQ(Error.error().i, Second);
+  }
+}
+
+TEST(ExpectedSwapTest, ExplicitValueMove) {
+  using Result = cxx20::expected<TrackedSwapObject<2>, canthrow_move>;
+  static_assert(std::is_swappable_v<Result>);
+  Result Value(std::in_place, 42);
+  Result Error(cxx20::unexpect, std::string("error"));
+  Error.swap(Value);
+  ASSERT_TRUE(Error.has_value());
+  ASSERT_FALSE(Value.has_value());
+  EXPECT_EQ(Error->Value, 42);
+  EXPECT_EQ(Value.error().i, "error");
+}
